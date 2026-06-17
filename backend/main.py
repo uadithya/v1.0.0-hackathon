@@ -38,3 +38,13 @@ app.include_router(admin.router, prefix="", tags=["Admin"])
 @app.get("/health", tags=["Health"])
 def health_check():
     return {"status": "ok", "service": "MandiBuddy API", "version": "1.0.0"}
+
+
+@app.get("/health/sources", tags=["Health"])
+def data_source_status():
+    from .services.data_sources import get_source_status
+    return {
+        "status": "ok",
+        "data_sources": get_source_status(),
+        "note": "Set USE_LIVE_* env vars to switch any source from seeded to live API",
+    }
