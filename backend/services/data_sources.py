@@ -339,5 +339,5 @@ def get_source_status() -> dict:
         "fpo":            "nabard_live" if (USE_LIVE_FPO and NABARD_FPO_API_KEY) else "seeded_db",
         "prediction":     "numpy_linear_regression",
         "eligibility":    "rule_engine",
-        "nlu":            "bedrock_claude" if USE_AI else "keyword_fallback",
+        "nlu":            "gemini_flash" if USE_AI else "keyword_fallback",
     }

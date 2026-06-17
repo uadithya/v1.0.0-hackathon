@@ -1,48 +1,58 @@
+"""
+MandiBuddy — AI Service (Google Gemini Flash)
+Intent classification + multilingual response generation.
+Falls back to keyword matching if GEMINI_API_KEY is not set.
+"""
+
 import os
 import json
 import re
-import boto3
+from pathlib import Path
+import google.generativeai as genai
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(dotenv_path=Path(__file__).parent.parent / ".env")
 
-AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID", "dummy_key")
-AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "dummy_secret")
-AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
-BEDROCK_MODEL_ID = os.getenv("BEDROCK_MODEL_ID", "anthropic.claude-3-haiku-20240307-v1:0")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-USE_AI = AWS_ACCESS_KEY_ID not in ("dummy_key", "", None)
+USE_AI = bool(GEMINI_API_KEY)
+
+if USE_AI:
+    genai.configure(api_key=GEMINI_API_KEY)
+    _model = genai.GenerativeModel(GEMINI_MODEL)
+
+# ─── Keyword Fallback ──────────────────────────────────────────────────────────
 
 CROP_KEYWORDS = {
-    "tomato": ["tomato", "tamatar", "tamata", "टमाटर", "टोमॅटो"],
-    "onion": ["onion", "pyaz", "kanda", "प्याज", "कांदा", "ఉల్లిపాయ"],
-    "potato": ["potato", "aloo", "batata", "आलू", "बटाटा"],
-    "wheat": ["wheat", "gehun", "gehu", "गेहूं", "गहू", "ਕਣਕ"],
-    "rice": ["rice", "chawal", "dhan", "चावल", "तांदूळ", "వరి"],
+    "tomato":  ["tomato", "tamatar", "tamata", "टमाटर", "टोमॅटो"],
+    "onion":   ["onion", "pyaz", "kanda", "प्याज", "कांदा", "ఉల్లిపాయ"],
+    "potato":  ["potato", "aloo", "batata", "आलू", "बटाटा"],
+    "wheat":   ["wheat", "gehun", "गेहूं", "गहू", "ਕਣਕ"],
+    "rice":    ["rice", "chawal", "dhan", "चावल", "తాండూళ్"],
     "tur_dal": ["tur", "arhar", "toor", "tuvar", "तुअर", "तूर", "కందులు"],
     "soybean": ["soybean", "soya", "सोयाबीन"],
-    "cotton": ["cotton", "kapas", "कपास", "कापूस", "పత్తి"],
-    "maize": ["maize", "corn", "makka", "मक्का", "మొక్కజొన్న"],
-    "chilli": ["chilli", "chili", "mirch", "mirchi", "मिर्च", "मिरची", "మిర్చి"],
+    "cotton":  ["cotton", "kapas", "कपास", "కాటన్", "ਕਪਾਹ"],
+    "maize":   ["maize", "corn", "makka", "मक्का", "మొక్కజొన్న", "ਮੱਕੀ"],
+    "chilli":  ["chilli", "chili", "mirch", "mirchi", "मिर्च", "మిర్చి"],
 }
 
-DISTRICT_KEYWORDS = [
+DISTRICT_LIST = [
     "nashik", "pune", "aurangabad", "nagpur", "latur",
     "delhi", "ludhiana", "amritsar", "hyderabad", "warangal",
     "kurnool", "chennai", "coimbatore", "bengaluru", "bangalore", "indore",
-    "नासिक", "पुणे", "औरंगाबाद", "नागपुर",
 ]
-
-DISTRICT_NORMALIZE = {"bangalore": "bengaluru", "नासिक": "nashik", "पुणे": "pune"}
+DISTRICT_NORMALIZE = {"bangalore": "bengaluru"}
 
 
 def _keyword_classify(message: str) -> dict:
     msg = message.lower()
-    price_kw = ["price", "rate", "bhav", "keemat", "daam", "भाव", "कीमत", "दाम", "mandi"]
-    weather_kw = ["weather", "rain", "forecast", "mausam", "मौसम", "बारिश", "हवामान"]
+
+    price_kw       = ["price", "rate", "bhav", "keemat", "daam", "भाव", "कीमत", "दाम", "mandi"]
+    weather_kw     = ["weather", "rain", "forecast", "mausam", "मौसम", "बारिश", "हवामान"]
     eligibility_kw = ["eligibility", "scheme", "kisan", "insurance", "pmfby", "pm-kisan", "yojana", "योजना"]
-    fpo_kw = ["fpo", "cooperative", "society", "sangathan", "samiti"]
-    predict_kw = ["predict", "forecast", "trend", "future", "next week", "आगे", "भविष्य"]
+    fpo_kw         = ["fpo", "cooperative", "society", "sangathan", "samiti"]
+    predict_kw     = ["predict", "forecast", "trend", "future", "next week", "आगे", "भविष्य"]
 
     intent = "general"
     if any(k in msg for k in price_kw):
@@ -56,124 +66,123 @@ def _keyword_classify(message: str) -> dict:
     elif any(k in msg for k in predict_kw):
         intent = "prediction_query"
 
-    crop = None
-    for crop_name, keywords in CROP_KEYWORDS.items():
-        if any(k in msg for k in keywords):
-            crop = crop_name
-            break
+    crop = next((c for c, kws in CROP_KEYWORDS.items() if any(k in msg for k in kws)), None)
 
     district = None
-    for d in DISTRICT_KEYWORDS:
+    for d in DISTRICT_LIST:
         if d in msg:
             district = DISTRICT_NORMALIZE.get(d, d)
             break
 
-    hindi_chars = bool(re.search(r"[ऀ-ॿ]", message))
-    marathi_words = ["काय", "आहे", "मला", "कांदा"]
-    telugu_chars = bool(re.search(r"[ఀ-౿]", message))
-    punjabi_chars = bool(re.search(r"[਀-੿]", message))
+    hindi   = bool(re.search(r"[ऀ-ॿ]", message))
+    telugu  = bool(re.search(r"[ఀ-౿]", message))
+    punjabi = bool(re.search(r"[਀-੿]", message))
+    marathi_words = ["काय", "आहे", "मला", "कांदा", "भाव"]
 
     lang = "en"
-    if punjabi_chars:
+    if punjabi:
         lang = "pa"
-    elif telugu_chars:
+    elif telugu:
         lang = "te"
     elif any(w in message for w in marathi_words):
         lang = "mr"
-    elif hindi_chars:
+    elif hindi:
         lang = "hi"
 
     return {"intent": intent, "crop": crop, "district": district, "language": lang}
 
 
-def _bedrock_classify(message: str) -> dict:
-    client = boto3.client(
-        service_name="bedrock-runtime",
-        region_name=AWS_REGION,
-        aws_access_key_id=AWS_ACCESS_KEY_ID,
-        aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
-    )
-    prompt = f"""You are an agricultural assistant for Indian farmers. Analyze this query and return JSON only.
-Extract: intent (price_query/weather_query/eligibility_query/fpo_query/prediction_query/general), crop (English name or null), district (English name or null), language (en/hi/mr/te/pa).
+# ─── Gemini: Intent Classification ────────────────────────────────────────────
+
+def _gemini_classify(message: str) -> dict:
+    prompt = f"""You are an agricultural assistant for Indian farmers.
+Analyze this query and return ONLY a JSON object with these fields:
+- intent: one of [price_query, weather_query, eligibility_query, fpo_query, prediction_query, general]
+- crop: crop name in English (tomato/onion/potato/wheat/rice/tur_dal/soybean/cotton/maize/chilli) or null
+- district: Indian district name in English or null
+- language: detected language code (en/hi/mr/te/pa)
+
 Query: "{message}"
-JSON:"""
-    body = json.dumps({
-        "anthropic_version": "bedrock-2023-05-31",
-        "max_tokens": 256,
-        "messages": [{"role": "user", "content": prompt}],
-    })
-    resp = client.invoke_model(modelId=BEDROCK_MODEL_ID, body=body)
-    text = json.loads(resp["body"].read())["content"][0]["text"]
+
+Return ONLY valid JSON, no explanation."""
+
+    response = _model.generate_content(prompt)
+    text = response.text.strip()
     match = re.search(r"\{.*?\}", text, re.DOTALL)
-    return json.loads(match.group()) if match else _keyword_classify(message)
+    if match:
+        return json.loads(match.group())
+    return json.loads(text)
 
 
 def classify_intent(message: str) -> dict:
     if not USE_AI:
         return _keyword_classify(message)
     try:
-        return _bedrock_classify(message)
+        return _gemini_classify(message)
     except Exception:
         return _keyword_classify(message)
 
 
-def _bedrock_response(data: dict, language: str, intent: str) -> str:
-    client = boto3.client(
-        service_name="bedrock-runtime",
-        region_name=AWS_REGION,
-        aws_access_key_id=AWS_ACCESS_KEY_ID,
-        aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
-    )
-    lang_map = {"hi": "Hindi", "mr": "Marathi", "te": "Telugu", "pa": "Punjabi", "en": "English"}
+# ─── Gemini: Multilingual Response Generation ─────────────────────────────────
+
+def _gemini_response(data: dict, language: str, intent: str) -> str:
+    lang_map = {
+        "hi": "Hindi (Devanagari script)",
+        "mr": "Marathi (Devanagari script)",
+        "te": "Telugu (Telugu script)",
+        "pa": "Punjabi (Gurmukhi script)",
+        "en": "English",
+    }
     lang_name = lang_map.get(language, "English")
-    prompt = f"""You are MandiBuddy, an agricultural assistant for Indian farmers.
-Generate a friendly, concise advisory response in {lang_name} based on this data: {json.dumps(data, ensure_ascii=False)}.
-Be direct and actionable. Use simple language a farmer understands. Max 3 sentences."""
-    body = json.dumps({
-        "anthropic_version": "bedrock-2023-05-31",
-        "max_tokens": 512,
-        "messages": [{"role": "user", "content": prompt}],
-    })
-    resp = client.invoke_model(modelId=BEDROCK_MODEL_ID, body=body)
-    return json.loads(resp["body"].read())["content"][0]["text"]
+
+    prompt = f"""You are MandiBuddy, a friendly agricultural assistant for Indian farmers.
+Generate a helpful advisory response in {lang_name} based on this data:
+{json.dumps(data, ensure_ascii=False, indent=2)}
+
+Rules:
+- Write ONLY in {lang_name}
+- Be concise (2-3 sentences max)
+- Use simple language a farmer understands
+- Include the key numbers (price, temperature, eligibility status)
+- Be actionable — tell the farmer what to do"""
+
+    response = _model.generate_content(prompt)
+    return response.text.strip()
+
+
+def _fallback_response(data: dict, intent: str) -> str:
+    if intent == "price_query":
+        p = data.get("price", {})
+        msg = f"Today's {p.get('crop','').title()} price in {p.get('district','').title()}: ₹{p.get('modal_price','N/A')}/quintal."
+        if p.get("msp"):
+            status = "⚠ BELOW MSP" if p.get("below_msp") else "above MSP"
+            msg += f" MSP: ₹{p['msp']}/qtl ({p.get('msp_gap_pct', 0):+.1f}% — {status})."
+        return msg
+    elif intent == "weather_query":
+        w = data.get("weather", {})
+        f = w.get("forecast", [{}])[0]
+        alerts = ", ".join(f.get("crop_alerts", ["No alerts"]))
+        return f"Weather in {w.get('district','').title()}: {f.get('description','—')}, {f.get('temp_max','—')}°C max. Advisory: {alerts}."
+    elif intent == "eligibility_query":
+        schemes = data.get("eligibility", {}).get("schemes", [])
+        parts = [f"{s['scheme']}: {'✓ Eligible' if s['eligible'] else '✗ Not eligible'}" for s in schemes]
+        return "Scheme eligibility — " + " | ".join(parts) if parts else "Eligibility checked."
+    elif intent == "prediction_query":
+        p = data.get("prediction", {})
+        arrow = "↑" if p.get("trend") == "rising" else "↓" if p.get("trend") == "falling" else "→"
+        return f"7-day outlook for {p.get('crop','').title()} in {p.get('district','').title()}: {arrow} {p.get('trend','stable')} trend. {p.get('explanation','')}"
+    elif intent == "fpo_query":
+        fpos = data.get("fpos", {}).get("fpos", [])
+        if fpos:
+            f = fpos[0]
+            return f"Nearest FPO: {f['name']} ({f['distance_km']} km away). Contact: {f['contact']}. Focus: {f['commodity_focus']}."
+    return "Your query has been processed. Check the details below."
 
 
 def generate_response(data: dict, language: str, intent: str) -> str:
     if USE_AI:
         try:
-            return _bedrock_response(data, language, intent)
+            return _gemini_response(data, language, intent)
         except Exception:
             pass
-    return _format_fallback(data, intent)
-
-
-def _format_fallback(data: dict, intent: str) -> str:
-    if intent == "price_query":
-        p = data.get("price", {})
-        crop = p.get("crop", "Crop")
-        district = p.get("district", "District")
-        price = p.get("modal_price", "N/A")
-        msp = p.get("msp")
-        gap = p.get("msp_gap_pct")
-        msg = f"Today's {crop} price in {district}: ₹{price}/quintal."
-        if msp:
-            status = "BELOW MSP" if p.get("below_msp") else "above MSP"
-            msg += f" MSP is ₹{msp}/quintal ({gap:+.1f}% — {status})."
-        return msg
-    elif intent == "weather_query":
-        w = data.get("weather", {})
-        district = w.get("district", "your district")
-        forecasts = w.get("forecast", [])
-        if forecasts:
-            today = forecasts[0]
-            return f"Weather in {district}: {today.get('description','—')}, {today.get('temp_max','—')}°C max. Alerts: {', '.join(today.get('crop_alerts', ['None']))}."
-        return f"Weather data for {district} loaded."
-    elif intent == "eligibility_query":
-        e = data.get("eligibility", {})
-        schemes = e.get("schemes", [])
-        results = []
-        for s in schemes:
-            status = "Eligible" if s.get("eligible") else "Not eligible"
-            results.append(f"{s['scheme']}: {status}")
-        return "Scheme eligibility: " + ". ".join(results) if results else "Eligibility checked."
-    return "Your query has been processed. Check the details below."
+    return _fallback_response(data, intent)
