@@ -27,8 +27,8 @@
 │              Railway (Docker deployed)                  │
 └────┬──────────┬──────────┬──────────────────────────────┘
      │          │          │
-  SQLite    Open-Meteo  AWS Bedrock
-  (SQLAlchemy) (Weather)  (Claude NLU)
+  SQLite    Open-Meteo  Google Gemini
+  (SQLAlchemy) (Weather)  (2.5-flash NLU)
      │
   Seed Data (30 days × 10 crops × 15 districts)
 ```
@@ -40,7 +40,7 @@
 | Frontend | React 18 + TypeScript + Vite + Tailwind CSS |
 | Backend | FastAPI (Python 3.11) |
 | Database | SQLite / PostgreSQL (SQLAlchemy ORM) |
-| Intelligence | AWS Bedrock (Claude) + keyword fallback |
+| Intelligence | Google Gemini 2.5 Flash + keyword fallback |
 | Weather | Open-Meteo API (free, no key) |
 | Prediction | NumPy linear regression |
 | Charts | Recharts |
@@ -54,7 +54,7 @@
 cd backend
 python -m venv venv && source venv/bin/activate  # venv\Scripts\activate on Windows
 pip install -r requirements.txt
-cp .env.example .env   # edit with your AWS credentials
+cp .env.example .env   # add your GEMINI_API_KEY (free at aistudio.google.com)
 python ../scripts/seed.py   # seed full database (one command)
 uvicorn main:app --reload --port 8000
 ```
@@ -119,18 +119,6 @@ python scripts/seed.py
 #        10 FPOs, 5 demo farmers, 10 sample query logs
 ```
 
-## AWS Bedrock Setup
-
-Add to backend/.env:
-```
-AWS_ACCESS_KEY_ID=your_key
-AWS_SECRET_ACCESS_KEY=your_secret
-AWS_REGION=us-east-1
-BEDROCK_MODEL_ID=anthropic.claude-3-haiku-20240307-v1:0
-```
-
-Without credentials, the platform uses keyword-based NLU (fully functional for all queries).
-
 ## Features
 
 - **Mandi Price Intelligence** — Real-time modal prices with MSP gap alerts
@@ -140,7 +128,18 @@ Without credentials, the platform uses keyword-based NLU (fully functional for a
 - **FPO Directory** — 3 nearest FPOs via Haversine distance
 - **Proactive Alerts** — Price threshold subscription engine
 - **Admin Dashboard** — Live analytics: query logs, price trends, scheme uptake
-- **Multilingual** — Hindi, Marathi, Telugu, Punjabi, English via AWS Bedrock
+- **Multilingual** — Hindi, Marathi, Telugu, Punjabi, English via Google Gemini 2.5 Flash
+- **Adapter Pattern** — All 7 data sources in one registry; flip env flag to switch seeded → live API
+
+## Google Gemini Setup
+
+Add to `backend/.env`:
+```
+GEMINI_API_KEY=your_key_here   # free at aistudio.google.com
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+Without credentials, the platform uses keyword-based NLU (fully functional for all queries).
 
 ---
 *Built at Build Blitz 2026 | Codebenders AI | June 17, 2026*
